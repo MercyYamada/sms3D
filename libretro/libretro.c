@@ -159,6 +159,14 @@ static char *save_dir         = NULL;
 
 retro_log_printf_t log_cb;
 static retro_video_refresh_t video_cb;
+static int s3d_opt    = 1; /* SMS3D: 3-D glasses games output: 0 = off, 1 = side-by-side, 2 = anaglyph */
+static int s3d_shift  = 0; /* SMS3D: convergence (pixels, + = deeper) */
+static int s3d_swap   = 0; /* SMS3D: swap eyes */
+static int s3d_mode60 = 1; /* SMS3D: 1 = 60fps per eye (supported games), 0 = 30fps */
+static int s3d_active = 0; /* SMS3D: 3-D output is on */
+static int s3d_sbs_on = 0; /* SMS3D: side-by-side output (double width) is on */
+static int s3d_gun_x(int raw);
+static void s3d_dual_reset(void);
 static retro_input_poll_t input_poll_cb;
 static retro_input_state_t input_state_cb;
 static retro_environment_t environ_cb;
@@ -528,7 +536,7 @@ static void osd_input_update_internal_bitmasks(void)
             if ( retro_gun_mode == RetroPointer )
             {
                int touch_count;
-               input.analog[i][0] = ((input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 0x7fff) * bitmap.viewport.w) / 0xfffe;
+               input.analog[i][0] = s3d_gun_x(input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X));
                input.analog[i][1] = ((input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) + 0x7fff) * bitmap.viewport.h) / 0xfffe;
                if (input_state_cb(player, RETRO_DEVICE_POINTER, 0,
                         RETRO_DEVICE_ID_POINTER_PRESSED))
@@ -554,7 +562,7 @@ static void osd_input_update_internal_bitmasks(void)
                }
                else
                {
-                  input.analog[i][0] = ((input_state_cb(player, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X) + 0x7fff) * bitmap.viewport.w) / 0xfffe;
+                  input.analog[i][0] = s3d_gun_x(input_state_cb(player, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X));
                   input.analog[i][1] = ((input_state_cb(player, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y) + 0x7fff) * bitmap.viewport.h) / 0xfffe;
                }
 
@@ -767,7 +775,7 @@ static void osd_input_update_internal(void)
          case DEVICE_LIGHTGUN:
             if ( retro_gun_mode == RetroPointer )
             {
-               input.analog[i][0] = ((input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 0x7fff) * bitmap.viewport.w) / 0xfffe;
+               input.analog[i][0] = s3d_gun_x(input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X));
                input.analog[i][1] = ((input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) + 0x7fff) * bitmap.viewport.h) / 0xfffe;
                if (input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_PRESSED))
                   temp |= INPUT_A;
@@ -782,7 +790,7 @@ static void osd_input_update_internal(void)
                }
                else
                {
-                  input.analog[i][0] = ((input_state_cb(player, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X) + 0x7fff) * bitmap.viewport.w) / 0xfffe;
+                  input.analog[i][0] = s3d_gun_x(input_state_cb(player, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X));
                   input.analog[i][1] = ((input_state_cb(player, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y) + 0x7fff) * bitmap.viewport.h) / 0xfffe;
                }
 
@@ -1359,6 +1367,30 @@ static void update_overclock(void)
     }
 }
 #endif
+
+/* SMS3D: turn side-by-side output on/off.  GPGX's own 3-D faking (dropping
+ * one eye) is disabled while it is on. */
+static void s3d_apply(bool runtime)
+{
+   int was = s3d_active, was_sbs = s3d_sbs_on;
+   s3d_active = s3d_opt && sms3d_game && ((system_hw & SYSTEM_PBC) != SYSTEM_MD);
+   s3d_sbs_on = s3d_active && (s3d_opt == 1);
+   if (sms3d_game)
+   {
+      if (s3d_active)
+         cart.special &= ~HW_3D_GLASSES;
+      else
+         cart.special |= HW_3D_GLASSES;
+   }
+   /* Line of Fire enters 3-D mode only when buttons 1+2 are held at boot:
+    * $03BC JP Z,$03C2 -> JP $03C2 makes it always start in 3-D */
+   if (sms3d_lof && cart.rom[0x03BB] == 0x30 && cart.rom[0x03BD] == 0xC2)
+      cart.rom[0x03BC] = s3d_active ? 0xC3 : 0xCA;
+   if (s3d_active != was)
+      s3d_dual_reset();
+   if (runtime && (s3d_active != was || s3d_sbs_on != was_sbs))
+      update_geometry();
+}
 
 static void check_variables(bool first_run)
 {
@@ -2112,6 +2144,29 @@ static void check_variables(bool first_run)
     else
       config.gun_cursor = 1;
   }
+
+  var.key = "genesis_plus_gx_sms3d";
+  environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
+  if (var.value && !strcmp(var.value, "disabled"))
+    s3d_opt = 0;
+  else if (var.value && !strcmp(var.value, "anaglyph"))
+    s3d_opt = 2;
+  else
+    s3d_opt = 1;
+
+  var.key = "genesis_plus_gx_sms3d_mode";
+  environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
+  s3d_mode60 = !(var.value && !strcmp(var.value, "30fps"));
+
+  var.key = "genesis_plus_gx_sms3d_shift";
+  environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
+  s3d_shift = var.value ? atoi(var.value) : 0;
+
+  var.key = "genesis_plus_gx_sms3d_swap";
+  environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
+  s3d_swap = (var.value && !strcmp(var.value, "enabled")) ? 1 : 0;
+
+  s3d_apply(!first_run);
 
   var.key = "genesis_plus_gx_gun_input";
   environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var);
@@ -3116,11 +3171,11 @@ void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
 
 void retro_get_system_info(struct retro_system_info *info)
 {
-   info->library_name = "Genesis Plus GX";
+   info->library_name = "SMS 3D";
 #ifndef GIT_VERSION
 #define GIT_VERSION ""
 #endif
-   info->library_version = "v1.7.4" GIT_VERSION;
+   info->library_version = "1.0 (v1.7.4)" GIT_VERSION;
    info->valid_extensions = "m3u|mdx|md|smd|gen|bin|cue|iso|chd|bms|sms|gg|sg|68k|sgd";
    info->block_extract = false;
    info->need_fullpath = true;
@@ -3159,6 +3214,13 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
    }
 
    info->geometry.aspect_ratio  = vaspect_ratio;
+   if (s3d_sbs_on)
+   {
+      /* SMS3D: side-by-side doubles the width */
+      info->geometry.base_width   *= 2;
+      info->geometry.max_width    *= 2;
+      info->geometry.aspect_ratio *= 2.0f;
+   }
    info->timing.fps             = (double)(system_clock) / (double)lines_per_frame / (double)MCYCLES_PER_LINE;
    info->timing.sample_rate     = SOUND_FREQUENCY;
 
@@ -3174,6 +3236,11 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
 {
    if (port > 1)
      return;
+
+   /* SMS3D: "Joypad Auto" on port 1 keeps the Light Phaser a 3-D game requires (Missile Defense 3-D) */
+   if (port == 0 && device == RETRO_DEVICE_JOYPAD && sms3d_periph == SYSTEM_LIGHTPHASER &&
+       (system_hw & SYSTEM_SMS))
+      device = RETRO_DEVICE_PHASER;
 
    switch(device)
    {
@@ -3337,6 +3404,7 @@ bool retro_unserialize(const void *data, size_t size)
    if (size != STATE_SIZE)
       return FALSE;
 
+   s3d_dual_reset(); /* SMS3D */
    if (!state_load((uint8_t*)data))
       return FALSE;
 
@@ -3664,6 +3732,7 @@ bool retro_load_game(const struct retro_game_info *info)
    else
       environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE, NULL);
 
+   s3d_apply(false); /* SMS3D */
    update_viewport();
 
 #ifdef HAVE_OVERCLOCK
@@ -3850,6 +3919,7 @@ void retro_deinit(void)
 
 void retro_reset(void)
 {
+   s3d_dual_reset(); /* SMS3D */
 #ifdef HAVE_OVERCLOCK
    overclock_delay = OVERCLOCK_FRAME_DELAY;
    update_overclock();
@@ -3860,6 +3930,346 @@ void retro_reset(void)
 extern int8 audio_hard_disable;
 
 extern void sound_update_fm_function_pointers(void);
+
+/* ===== SMS3D: 3-D glasses side-by-side output ===== */
+/* The game selects the shutter by writing bit 0 to $FFF8-$FFFB (work_ram[0x1ff8-0x1ffb]).
+ * Each frame is stored in the left or right buffer according to that bit and both are
+ * output side by side.  In 60fps mode the other eye is rendered by rewinding one frame
+ * and flipping the game's own eye variable (supported games only). */
+#define S3D_MAX_W  720
+#define S3D_MAX_H  288
+#define S3D_2D_FRAMES 4   /* eye bit unchanged this many frames -> 2D */
+static uint16_t s3d_left [S3D_MAX_W * S3D_MAX_H];
+static uint16_t s3d_right[S3D_MAX_W * S3D_MAX_H];
+static uint16_t s3d_sbs  [S3D_MAX_W * 2 * S3D_MAX_H];
+static uint8_t  s3d_eye_now  = 0;    /* eye of the frame being rendered (0=left, 1=right) */
+static uint8_t  s3d_prev_eye = 0;
+static unsigned s3d_still    = 999;
+static int      s3d_capture_only = 0;
+static uint8_t  s3d_pending  = 0;
+static unsigned s3d_wait     = 0;
+static unsigned s3d_sbs_w = 0, s3d_sbs_h = 0;
+static int      s3d_sbs_mode = 0;
+static int      s3d_dual_active = 0;
+static int      s3d_pair_first  = -1; /* 30fps: raw glasses bit that starts a left/right pair, -1 = auto */
+
+/* bit 0 written to the glasses register ($FFF8-$FFFB): 1 = right eye frame (checked against the depth
+ * order of the scenery in Space Harrier 3-D and Out Run 3-D) */
+static uint8_t s3d_read_eye(void)
+{
+   return (uint8_t)((work_ram[0x1ff8 + sms3d_reg] & 1) ^ s3d_swap);
+}
+
+static void s3d_row(uint16_t *dst, const uint16_t *src, unsigned w, int dx)
+{
+   if (dx >= (int)w || -dx >= (int)w)
+   {
+      memset(dst, 0, w * sizeof(uint16_t));
+      return;
+   }
+   if (dx >= 0)
+   {
+      memset(dst, 0, (size_t)dx * sizeof(uint16_t));
+      memcpy(dst + dx, src, (size_t)(w - dx) * sizeof(uint16_t));
+   }
+   else
+   {
+      memcpy(dst, src - dx, (size_t)(w + dx) * sizeof(uint16_t));
+      memset(dst + w + dx, 0, (size_t)(-dx) * sizeof(uint16_t));
+   }
+}
+
+/* Dubois least-squares red-cyan anaglyph (E. Dubois, 2001), applied to linear light.
+ * Coefficients x 4096; rows: output R, G, B; columns: input R, G, B */
+static const int s3d_dub_l[3][3] =
+{
+   {  1868,  2050,   722 },
+   {  -164,  -155,   -65 },
+   {   -62,   -84,   -22 },
+};
+static const int s3d_dub_r[3][3] =
+{
+   {  -178,  -360,    -6 },
+   {  1550,  3005,   -76 },
+   {  -296,  -463,  5023 },
+};
+static uint16_t s3d_lin[256];   /* 8-bit gamma value -> linear 0..4095 */
+static uint8_t  s3d_enc[4096];  /* linear 0..4095 -> 8-bit gamma value */
+static int      s3d_lut_ok = 0;
+
+#ifdef USE_15BPP_RENDERING
+#define S3D_R8(p) ((((p) >> 10) & 0x1f) << 3 | (((p) >> 12) & 7))
+#define S3D_G8(p) ((((p) >> 5) & 0x1f) << 3 | (((p) >> 7) & 7))
+#define S3D_PACK(r, g, b) (uint16_t)((((r) >> 3) << 10) | (((g) >> 3) << 5) | ((b) >> 3))
+#else
+#define S3D_R8(p) ((((p) >> 11) & 0x1f) << 3 | (((p) >> 13) & 7))
+#define S3D_G8(p) ((((p) >> 5) & 0x3f) << 2 | (((p) >> 9) & 3))
+#define S3D_PACK(r, g, b) (uint16_t)((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3))
+#endif
+#define S3D_B8(p) (((p) & 0x1f) << 3 | (((p) >> 2) & 7))
+
+static void s3d_anaglyph_row(uint16_t *dst, const uint16_t *l, const uint16_t *r, unsigned w)
+{
+   unsigned x, c;
+   if (!s3d_lut_ok)
+   {
+      for (x = 0; x < 256; x++)
+         s3d_lin[x] = (uint16_t)(pow(x / 255.0, 2.2) * 4095.0 + 0.5);
+      for (x = 0; x < 4096; x++)
+         s3d_enc[x] = (uint8_t)(pow(x / 4095.0, 1.0 / 2.2) * 255.0 + 0.5);
+      s3d_lut_ok = 1;
+   }
+   for (x = 0; x < w; x++)
+   {
+      int li[3], ri[3], o[3];
+      li[0] = s3d_lin[S3D_R8(l[x])]; li[1] = s3d_lin[S3D_G8(l[x])]; li[2] = s3d_lin[S3D_B8(l[x])];
+      ri[0] = s3d_lin[S3D_R8(r[x])]; ri[1] = s3d_lin[S3D_G8(r[x])]; ri[2] = s3d_lin[S3D_B8(r[x])];
+      for (c = 0; c < 3; c++)
+      {
+         int v = (s3d_dub_l[c][0] * li[0] + s3d_dub_l[c][1] * li[1] + s3d_dub_l[c][2] * li[2] +
+                  s3d_dub_r[c][0] * ri[0] + s3d_dub_r[c][1] * ri[1] + s3d_dub_r[c][2] * ri[2]) >> 12;
+         o[c] = s3d_enc[v < 0 ? 0 : (v > 4095 ? 4095 : v)];
+      }
+      dst[x] = S3D_PACK(o[0], o[1], o[2]);
+   }
+}
+
+static void s3d_output(const uint16_t *src, unsigned w, unsigned h, size_t pitch_px)
+{
+   unsigned y;
+   uint8_t eye = s3d_eye_now;
+   size_t row = (size_t)w * sizeof(uint16_t);
+   int commit = 0;
+
+   if (w > S3D_MAX_W || h > S3D_MAX_H)
+   {
+      if (!s3d_capture_only)
+         video_cb(src, w, h, pitch_px * 2);
+      return;
+   }
+
+   if (s3d_capture_only)
+   {
+      uint16_t *dst = (eye == 0) ? s3d_left : s3d_right;
+      for (y = 0; y < h; y++)
+         memcpy(dst + (size_t)y * w, src + (size_t)y * pitch_px, row);
+      return;
+   }
+
+   if (eye != s3d_prev_eye)
+      s3d_still = 0;
+   else if (s3d_still < 999)
+      s3d_still++;
+   s3d_prev_eye = eye;
+
+   if (s3d_still >= S3D_2D_FRAMES)
+   {
+      /* 2D: same picture for both eyes */
+      for (y = 0; y < h; y++)
+      {
+         memcpy(s3d_left  + (size_t)y * w, src + (size_t)y * pitch_px, row);
+         memcpy(s3d_right + (size_t)y * w, src + (size_t)y * pitch_px, row);
+      }
+      s3d_pending = 0;
+      commit = 1;
+   }
+   else
+   {
+      uint16_t *dst = (eye == 0) ? s3d_left : s3d_right;
+      for (y = 0; y < h; y++)
+         memcpy(dst + (size_t)y * w, src + (size_t)y * pitch_px, row);
+
+      if (s3d_dual_active)
+      {
+         /* 60fps: the other eye was rendered by the rewind pass */
+         s3d_pending = 0;
+         commit = 1;
+      }
+      else
+      {
+         /* 30fps: refresh only when both eyes are new */
+         uint8_t raw = (uint8_t)(work_ram[0x1ff8 + sms3d_reg] & 1);
+         s3d_pending |= (uint8_t)(1u << eye);
+         s3d_wait++;
+         if ((s3d_pending == 3 && (s3d_pair_first < 0 || raw != (uint8_t)s3d_pair_first)) || s3d_wait > 4)
+         {
+            commit = 1;
+            s3d_pending = 0;
+         }
+      }
+   }
+
+   if (commit || s3d_sbs_w != w || s3d_sbs_h != h || s3d_sbs_mode != s3d_opt)
+   {
+      /* convergence: left image to the left, right image to the right (+ = deeper) */
+      int a = s3d_shift * (int)w / 256 / 2;
+      for (y = 0; y < h; y++)
+      {
+         s3d_row(s3d_sbs + (size_t)y * w * 2,     s3d_left  + (size_t)y * w, w, -a);
+         s3d_row(s3d_sbs + (size_t)y * w * 2 + w, s3d_right + (size_t)y * w, w,  a);
+         if (s3d_opt == 2)
+            s3d_anaglyph_row(s3d_sbs + (size_t)y * w, s3d_sbs + (size_t)y * w * 2,
+                             s3d_sbs + (size_t)y * w * 2 + w, w);
+      }
+      s3d_sbs_w = w;
+      s3d_sbs_h = h;
+      s3d_sbs_mode = s3d_opt;
+      s3d_wait  = 0;
+   }
+
+   if (s3d_opt == 2)
+      video_cb(s3d_sbs, w, h, (size_t)w * sizeof(uint16_t));
+   else
+      video_cb(s3d_sbs, w * 2, h, (size_t)w * 2 * sizeof(uint16_t));
+}
+
+/* ----- 60fps: render the other eye by rewinding one frame ----- */
+typedef struct
+{
+   const char *name;
+   uint16_t sig_addr;      /* Z80 address of identifying code */
+   uint8_t  sig[8];
+   uint8_t  sig_len;
+   uint16_t eye_addr;      /* RAM variable that decides the eye ($C000-$DFFF) */
+   uint8_t  eye_mask;
+   uint16_t eye_addr2;     /* other variables that select the eye's screen (0 = none) */
+   uint8_t  eye_mask2;
+   uint16_t eye_addr3;
+   uint8_t  eye_mask3;
+   int8_t   pair_first;    /* raw glasses bit that starts a left/right pair, -1 = auto */
+   uint8_t  no_dual;       /* 1 = each moment is drawn as a left/right pair: never rewind */
+} s3d_game_t;
+
+static const s3d_game_t s3d_games[] =
+{
+   /* Blade Eagle 3-D: VBlank  LD A,($FFFB) / XOR 1 / LD ($FFFB),A */
+   { "Blade Eagle 3-D",   0x02FD, { 0x3A, 0xFB, 0xFF, 0xEE, 0x01, 0x32, 0xFB, 0xFF }, 8, 0xDFFB, 0x01, 0x0000, 0x00, 0x0000, 0x00, -1, 0 },
+   /* Maze Hunter 3-D: VBlank  LD A,($FFFB) / XOR 1 / LD ($FFFB),A */
+   { "Maze Hunter 3-D",   0x063A, { 0x3A, 0xFB, 0xFF, 0xEE, 0x01, 0x32, 0xFB, 0xFF }, 8, 0xDFFB, 0x01, 0x0000, 0x00, 0x0000, 0x00, -1, 0 },
+   /* Space Harrier 3-D: VBlank  LD A,($FFFB) / INC A / AND 1 / LD ($FFFB),A */
+   { "Space Harrier 3-D", 0x03B9, { 0x3A, 0xFB, 0xFF, 0x3C, 0xE6, 0x01, 0x32, 0xFB }, 8, 0xDFFB, 0x01, 0x0000, 0x00, 0x0000, 0x00, -1, 0 },
+   /* Poseidon Wars 3-D: VBlank  LD A,($FFFB) / CPL / LD ($FFFB),A  (00/FF);
+    * the eye's screen is chosen separately by $C00C ^= 2 (VDP reg 2/5 value) */
+   { "Poseidon Wars 3-D", 0x0D3A, { 0x3A, 0xFB, 0xFF, 0x2F, 0x32, 0xFB, 0xFF }, 7, 0xDFFB, 0xFF, 0xC00C, 0x02, 0x0000, 0x00, -1, 0 },
+   /* Missile Defense 3-D: $C02B ^= 1 -> $FFFB.  Game logic runs every other frame ($C023 phase) and
+    * each tick is shown as a pair (raw bit 1 first; sprites from double buffers, name table by $C0CC):
+    * no rewind, pair the frames instead */
+   { "Missile Defense 3-D", 0x1290, { 0x3A, 0x2B, 0xC0, 0xEE, 0x01, 0x32, 0x2B, 0xC0 }, 8, 0xC02B, 0x01, 0x0000, 0x00, 0x0000, 0x00, 1, 1 },
+   /* Out Run 3-D: $C007 = ($C007+1)&1 -> $FFFB */
+   { "Out Run 3-D",       0x012D, { 0x3A, 0x07, 0xC0, 0x3C, 0xE6, 0x01, 0x32, 0x07 }, 8, 0xC007, 0x01, 0x0000, 0x00, 0x0000, 0x00, -1, 0 },
+   /* Zaxxon 3-D: $C019 ^= 1 -> $FFFB.  Both eyes' screens live in VRAM and each moment
+    * is drawn as a pair (raw bit 0 first), so no rewind: pair the frames instead */
+   { "Zaxxon 3-D",        0x01C9, { 0x3A, 0x19, 0xC0, 0xEE, 0x01, 0x32, 0x19, 0xC0 }, 8, 0xC019, 0x01, 0x0000, 0x00, 0x0000, 0x00, 0, 1 },
+   /* Line of Fire: $C5E2 ^= 2 (name table), $C41E ^= $FF, $CB62 -> $FFFA then ^= $FF.
+    * Both eyes' screens live in VRAM and each moment is drawn as a pair (raw bit 0 first): no rewind */
+   { "Line of Fire",      0x0287, { 0x3A, 0x1E, 0xC4, 0xEE, 0xFF, 0x32, 0x1E, 0xC4 }, 8, 0xCB62, 0xFF, 0x0000, 0x00, 0x0000, 0x00, 0, 1 },
+   { NULL, 0, { 0 }, 0, 0, 0, 0, 0, 0, 0, -1, 0 }
+};
+
+static uint8_t *s3d_st_prev = NULL;
+static uint8_t *s3d_st_cur  = NULL;
+static bool     s3d_have_prev = false;
+static int16    s3d_snd_dummy[4096 * 2];
+
+static int s3d_detect(void)
+{
+   unsigned g, i;
+   for (g = 0; s3d_games[g].name; g++)
+   {
+      const s3d_game_t *G = &s3d_games[g];
+      for (i = 0; i < G->sig_len; i++)
+      {
+         uint16_t a = (uint16_t)(G->sig_addr + i);
+         if (z80_readmap[a >> 10][a & 0x3ff] != G->sig[i])
+            break;
+      }
+      if (i == G->sig_len)
+         return (int)g;
+   }
+   return -1;
+}
+
+static void s3d_dual_reset(void)
+{
+   s3d_have_prev = false;
+}
+
+static int s3d_dual_frame(int g)
+{
+   const s3d_game_t *G = &s3d_games[g];
+   int8 old_fast = fast_savestates;
+   uint8_t *tmp;
+   int captured = 0;
+   int psg_pending[4 * 2];
+
+   if (!s3d_st_prev)
+   {
+      s3d_st_prev = (uint8_t *)malloc(STATE_SIZE);
+      s3d_st_cur  = (uint8_t *)malloc(STATE_SIZE);
+      if (!s3d_st_prev || !s3d_st_cur)
+      {
+         free(s3d_st_prev);
+         free(s3d_st_cur);
+         s3d_st_prev = s3d_st_cur = NULL;
+         return 0;
+      }
+      s3d_have_prev = false;
+   }
+
+   fast_savestates = 1;
+   state_save(s3d_st_cur);
+   save_sound_buffer();
+   psg_save_pending(psg_pending);
+
+   if (s3d_have_prev)
+   {
+      /* back to the previous frame start, flip the eye variable and run two frames:
+       * what is displayed is built during the previous frame */
+      state_load(s3d_st_prev);
+      work_ram[G->eye_addr & 0x1fff] ^= G->eye_mask;
+      if (G->eye_addr2)
+         work_ram[G->eye_addr2 & 0x1fff] ^= G->eye_mask2;
+      if (G->eye_addr3)
+         work_ram[G->eye_addr3 & 0x1fff] ^= G->eye_mask3;
+      system_frame_sms(0);
+      audio_update(s3d_snd_dummy);
+      s3d_eye_now = s3d_read_eye();
+      system_frame_sms(0);
+      audio_update(s3d_snd_dummy);
+
+      s3d_capture_only = 1;
+      s3d_output((const uint16_t *)(bitmap.data + bmdoffset), vwidth - vwoffset, vheight, 720);
+      s3d_capture_only = 0;
+
+      state_load(s3d_st_cur);
+      restore_sound_buffer();
+      psg_load_pending(psg_pending);
+      captured = 1;
+   }
+   fast_savestates = old_fast;
+
+   tmp = s3d_st_prev;
+   s3d_st_prev = s3d_st_cur;
+   s3d_st_cur  = tmp;
+   s3d_have_prev = true;
+   return captured;
+}
+
+/* light gun X on a side-by-side screen: position inside the half that is pointed at,
+ * compensating for the convergence shift of that half */
+static int s3d_gun_x(int raw)
+{
+   int x;
+   if (!s3d_sbs_on)
+      return ((raw + 0x7fff) * bitmap.viewport.w) / 0xfffe;
+   x = ((raw + 0x7fff) * bitmap.viewport.w * 2) / 0xfffe;
+   if (x >= bitmap.viewport.w)
+      x = x - bitmap.viewport.w - s3d_shift * (int)bitmap.viewport.w / 256 / 2;
+   else
+      x = x + s3d_shift * (int)bitmap.viewport.w / 256 / 2;
+   return x;
+}
+/* ===== SMS3D end ===== */
 
 void retro_run(void) 
 {
@@ -3954,6 +4364,17 @@ void retro_run(void)
    }
    else
    {
+      if (s3d_active)
+      {
+         int g = s3d_detect();
+         s3d_dual_active = 0;
+         s3d_pair_first  = (g >= 0) ? s3d_games[g].pair_first : -1;
+         if (g >= 0 && s3d_mode60 && !s3d_games[g].no_dual && !do_skip)
+            s3d_dual_active = s3d_dual_frame(g);
+         else
+            s3d_dual_reset();
+         s3d_eye_now = s3d_read_eye();
+      }
       system_frame_sms(do_skip);
    }
 
@@ -4000,7 +4421,9 @@ void retro_run(void)
    if (led_state_cb)
       retro_led_interface();
 
-   if (!do_skip)
+   if (!do_skip && s3d_active)
+      s3d_output((const uint16_t *)(bitmap.data + bmdoffset), vwidth - vwoffset, vheight, 720);
+   else if (!do_skip)
       video_cb(bitmap.data + bmdoffset, vwidth - vwoffset, vheight, 720 * 2);
    else
       video_cb(NULL, vwidth - vwoffset, vheight, 720 * 2);

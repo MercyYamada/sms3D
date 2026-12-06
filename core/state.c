@@ -123,6 +123,12 @@ int state_load(unsigned char *state)
   {
     psg_config(0, config.psg_preamp, 0xff);
   }
+  else if (((system_hw == SYSTEM_SMS) || (system_hw == SYSTEM_SMS2)) && (region_code == REGION_JAPAN_NTSC))
+  {
+    /* SMS3D: on a japanese Master System io_reg[6] holds the audio control register ($F2), not the
+       Game Gear stereo register: convert it the same way as z80_ms_port_w() (PSG enabled when D1 D0 = 00 or 11) */
+    psg_config(0, config.psg_preamp, ((io_reg[6] + 1) & 0x02) ? 0x00 : 0xFF);
+  }
   else
   {
     psg_config(0, config.psg_preamp, io_reg[6]);

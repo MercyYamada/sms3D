@@ -379,6 +379,17 @@ void psg_write(unsigned int clocks, unsigned int data)
   psg.regs[index] = data;
 }
 
+/* SMS3D: pending channel volume variations are not part of the savestate; the 60fps 3-D rewind keeps them */
+void psg_save_pending(int *buf)
+{
+  memcpy(buf, psg.chanDelta, sizeof(psg.chanDelta));
+}
+
+void psg_load_pending(const int *buf)
+{
+  memcpy(psg.chanDelta, buf, sizeof(psg.chanDelta));
+}
+
 void psg_config(unsigned int clocks, unsigned int preamp, unsigned int panning)
 {
   int i;

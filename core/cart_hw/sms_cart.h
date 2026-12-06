@@ -43,6 +43,11 @@
 #define HW_3D_GLASSES     0x01
 #define HW_TEREBI_OEKAKI  0x02
 
+extern uint8 sms3d_game;
+extern uint8 sms3d_reg;
+extern uint8 sms3d_lof;
+extern uint8 sms3d_periph;
+
 /* Function prototypes */
 extern void sms_cart_init(void);
 extern void sms_cart_reset(void);

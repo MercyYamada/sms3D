@@ -494,6 +494,11 @@ static unsigned char read_mapper_korea_8k(unsigned int address);
 static unsigned char read_mapper_default(unsigned int address);
 static unsigned char read_mapper_none(unsigned int address);
 
+uint8 sms3d_game = 0; /* SMS3D: game uses 3-D glasses */
+uint8 sms3d_reg  = 3; /* SMS3D: last glasses register written ($FFF8-$FFFB -> 0-3) */
+uint8 sms3d_lof  = 0; /* SMS3D: Line of Fire (3-D mode chosen at boot) */
+uint8 sms3d_periph = 0; /* SMS3D: peripheral required by a 3-D game (port 1), 0 = none */
+
 void sms_cart_init(void)
 {
   int i = sizeof(game_list) / sizeof(rominfo_t) - 1;
@@ -509,6 +514,7 @@ void sms_cart_init(void)
 
   /* disable 3-D Glasses by default */
   cart.special = 0;
+  sms3d_periph = 0;
 
   /* YM2413 chip in AUTO mode */
   if (config.ym2413 & 2)
@@ -543,6 +549,10 @@ void sms_cart_init(void)
         }
 
         input.system[0] = game_list[i].peripheral;
+
+        /* SMS3D: keep it when the frontend asks for "Joypad Auto" */
+        if (game_list[i].g_3d)
+          sms3d_periph = game_list[i].peripheral;
       }
 
       /* auto-detect 3D glasses support */
@@ -565,6 +575,12 @@ void sms_cart_init(void)
     }
   }
   while (i--);
+
+  /* SMS3D: Line of Fire has an optional 3-D mode (kept out of the list to keep its region) */
+  sms3d_lof = (crc == 0xCB09F355);
+  if (sms3d_lof)
+    cart.special |= HW_3D_GLASSES;
+  sms3d_game = cart.special & HW_3D_GLASSES;
 
   /* ROM paging */
   if (cart_rom.mapper < MAPPER_SEGA)
@@ -1865,6 +1881,11 @@ static void write_mapper_sega(unsigned int address, unsigned char data)
   if (address >= 0xFFFC)
   {
     mapper_16k_w(address & 3, data);
+  }
+  else if (address >= 0xFFF8)
+  {
+    /* SMS3D: 3-D glasses shutter register */
+    sms3d_reg = address & 3;
   }
 
   z80_writemap[address >> 10][address & 0x03FF] = data;

@@ -1,39 +1,44 @@
-[![Build Status](https://travis-ci.org/libretro/Genesis-Plus-GX.svg?branch=master)](https://travis-ci.org/libretro/Genesis-Plus-GX)
-[![Build status](https://ci.appveyor.com/api/projects/status/d72k6bipi13o15v4/branch/master?svg=true)](https://ci.appveyor.com/project/bparker06/genesis-plus-gx/branch/master)
+# SMS 3D
 
+**Sega Master System [3-D Glasses](https://segaretro.org/3-D_Glasses) stereoscopic play for RetroArch.**
 
-Genesis Plus GX is an open-source Sega 8/16 bit emulator focused on accuracy and portability. Initially ported and developped on Gamecube / Wii consoles through [libogc / devkitPPC](http://sourceforge.net/projects/devkitpro/), this emulator is now available on many other platforms through various frontends such as:
+A fork of [libretro/Genesis-Plus-GX](https://github.com/libretro/Genesis-Plus-GX).
+Master System 3-D games alternate left/right eye frames for shutter glasses.
+This core splits them up and shows both eyes at once.
 
-* [Retroarch (libretro)](http://www.libretro.com)
+## Install
 
-* [Bizhawk](http://tasvideos.org/Bizhawk.html)
+Get `sms3D_libretro.dll` from [Releases](../../releases) and copy it to `RetroArch-Win64\cores`.
+Copy `sms3D_libretro.info` to `RetroArch-Win64\info` (core name and license in the core list).
 
-* [OpenEmu](http://openemu.org/)
+## Core options
 
-----
+| Option | Values |
+|---|---|
+| Master System 3-D Glasses Output | Side-by-Side / Anaglyph (Dubois red-cyan) / OFF |
+| 3-D Frame Rate per Eye | 60fps / 30fps |
+| 3-D Convergence (px, + = deeper) | -32 … +32 |
+| 3-D Swap Eyes | OFF / ON |
 
-The source code, initially based on Genesis Plus 1.2a by [Charles MacDonald](http://www.techno-junk.org/ ) has been heavily modified & enhanced, with respect to original goals and design, in order to improve emulation accuracy as well as adding support for new peripherals, cartridge or console hardware and many other exciting [features](https://github.com/ekeeke/Genesis-Plus-GX/blob/master/wiki/Features.md).
+Line of Fire boots straight into its 3-D mode.
+Missile Defense 3-D keeps the Light Phaser on port 1 with "Joypad Auto", and the gun aims correctly on a side-by-side screen.
 
-The result is that Genesis Plus GX is now more a continuation of the original project than a simple port, providing very accurate emulation and [100% compatibility](https://github.com/ekeeke/Genesis-Plus-GX/blob/master/wiki/Compatibility.md) with Genesis / Mega Drive, Sega/Mega CD, Master System, Game Gear & SG-1000 released software (including all unlicensed or pirate known dumps), also emulating backwards compatibility modes when available. All the people who contributed (directly or indirectly) to this project are listed on the [Credits](https://github.com/ekeeke/Genesis-Plus-GX/blob/master/wiki/Credits.md) page.
+## Build
 
-----
+```
+make -f Makefile.libretro platform=win
+```
 
-Multi-platform sourcecode (core), which is made available for use under a specific non-commercial [license](https://github.com/ekeeke/Genesis-Plus-GX/blob/master/LICENSE.txt), is maintained on [Bitbucket](https://bitbucket.org/eke/genesis-plus-gx/src/) / [Github](https://github.com/ekeeke/Genesis-Plus-GX) so that other Genesis Plus ports can benefit of it, as I really wish this emulator becomes a reference for _portable_ and _accurate_ Sega 8/16-bit emulation. If you ported this emulator to other platforms or need help porting it, feel free to contact me.
+## Notes from the code author
 
-----
+All code in this fork was written by Claude Opus 5.5.
 
-Latest official Gamecube / Wii standalone port (screenshots below) is available [here](https://github.com/ekeeke/Genesis-Plus-GX/tree/master/builds). Be sure to check the included [user manual](https://github.com/ekeeke/Genesis-Plus-GX/blob/master/gx/docs/README.pdf) first. A [startup guide](https://github.com/ekeeke/Genesis-Plus-GX/blob/master/wiki/Getting%20Started.md) and a [FAQ](https://github.com/ekeeke/Genesis-Plus-GX/blob/master/wiki/Frequently%20Asked%20Questions.md) are also available.
+60fps per eye is done by saving state, rewinding, and rendering the other eye again,
+so it costs about twice the CPU of the stock core.
+Per-game details (where each game keeps its eye flag, which games must not be rewound)
+live in one table in `libretro/libretro.c`, in the `SMS3D` section. If a game looks wrong, start there.
 
-![MainMenu.png](https://bitbucket.org/repo/7AjE6M/images/3565283297-MainMenu.png)
-![menu_load.png](https://bitbucket.org/repo/7AjE6M/images/164055790-menu_load.png)
+## License
 
-![RomBrowser.png](https://bitbucket.org/repo/7AjE6M/images/1972035547-RomBrowser.png)
-![CtrlMenu.png](https://bitbucket.org/repo/7AjE6M/images/2283464354-CtrlMenu.png)
-
-----
-
-You can also test latest compiled builds for Gamecube / Wii and Retroarch (Windows 32-bit version only) by downloading them from [here](https://github.com/ekeeke/Genesis-Plus-GX/tree/master/builds).
-
-----
-
-[![btn_donate_LG.gif](https://www.paypalobjects.com/en_US/i/btn/btn_donate_LG.gif)](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=2966212) If you like this project and want to show your appreciation, Paypal donations are always welcomed.
+Same as Genesis Plus GX: non-commercial, see [LICENSE.txt](LICENSE.txt).
+Redistributions may not be sold or used commercially, and modified versions must come with their full source.
